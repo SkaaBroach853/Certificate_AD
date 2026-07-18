@@ -2,6 +2,10 @@
 
 A complete Flask full-stack app for bulk digital certificate generation and email distribution.
 
+## Live Link :
+
+# https://certificate-generator-ad.vercel.app/
+
 ## Features
 
 - Premium modern UI (black/white/light-blue theme with animations)

@@ -121,3 +121,5 @@ For Gmail SMTP, use an **App Password** (not your normal account password):
 - Generated files are stored under `output/`.
 - QR generation requires `qrcode` (already in `requirements.txt`).
 - For production, add authentication and stronger file/path validation.
+
+- code KWWNHF

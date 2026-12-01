@@ -49,6 +49,14 @@ const livePreviewBox = document.getElementById("livePreviewBox");
 const previewImage = document.getElementById("previewImage");
 const downloadZipLink = document.getElementById("downloadZipLink");
 const downloadSingleLink = document.getElementById("downloadSingleLink");
+const canvasStage = document.getElementById("canvasStage");
+const canvasEmpty = document.getElementById("canvasEmpty");
+const viewEditorBtn = document.getElementById("viewEditorBtn");
+const viewPreviewBtn = document.getElementById("viewPreviewBtn");
+const zoomInBtn = document.getElementById("zoomInBtn");
+const zoomOutBtn = document.getElementById("zoomOutBtn");
+const zoomFitBtn = document.getElementById("zoomFitBtn");
+const zoomLabel = document.getElementById("zoomLabel");
 
 // Text control inputs
 const boxContent = document.getElementById("boxContent");
@@ -263,23 +271,159 @@ function buildGeneratorFormData() {
   return formData;
 }
 
-function updateTemplateMetrics() {
-  if (!templateImage?.src) return;
+// -----------------------------
+// Canvas stage: fit-to-screen, zoom, editor/preview views
+// -----------------------------
+// view.fit = true  -> scale is recomputed so the whole sheet fits the stage.
+// view.fit = false -> user picked an explicit zoom (buttons / Ctrl+wheel).
+const ZOOM_MIN = 0.05;
+const ZOOM_MAX = 4;
+const ZOOM_STEP = 1.2;
+const STAGE_PADDING = 36; // .canvas-stage padding (16px * 2) + slack for sub-pixel rounding
+const view = { mode: "editor", fit: true, scale: 1 };
 
-  const naturalWidth = templateImage.naturalWidth || 0;
-  const naturalHeight = templateImage.naturalHeight || 0;
-  const rect = templateImage.getBoundingClientRect();
-  const displayWidth = rect.width || templateImage.clientWidth || 0;
-  const displayHeight = rect.height || templateImage.clientHeight || 0;
+function clampZoom(value) {
+  return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, value));
+}
 
-  if (!naturalWidth || !naturalHeight || !displayWidth || !displayHeight) return;
+function getActiveSheet() {
+  if (view.mode === "preview" && previewImage.naturalWidth) {
+    return { sheet: livePreviewBox, width: previewImage.naturalWidth, height: previewImage.naturalHeight };
+  }
+  if (view.mode === "editor" && state.templateNaturalWidth) {
+    return { sheet: canvasWrap, width: state.templateNaturalWidth, height: state.templateNaturalHeight };
+  }
+  return null;
+}
 
-  state.templateNaturalWidth = naturalWidth;
-  state.templateNaturalHeight = naturalHeight;
-  state.templateScale = displayWidth / naturalWidth;
+function computeFitScale(width, height) {
+  const availWidth = canvasStage.clientWidth - STAGE_PADDING;
+  const availHeight = canvasStage.clientHeight - STAGE_PADDING;
+  if (availWidth <= 0 || availHeight <= 0) return view.scale || 1;
+  // Never upscale past 100% when fitting; small templates stay crisp.
+  return clampZoom(Math.min(availWidth / width, availHeight / height, 1));
+}
 
-  overlay.style.width = `${displayWidth}px`;
-  overlay.style.height = `${displayHeight}px`;
+function layoutStage() {
+  const hasTemplate = Boolean(state.templateNaturalWidth);
+  canvasEmpty.classList.toggle("hidden", hasTemplate || view.mode === "preview");
+  canvasWrap.classList.toggle("hidden", view.mode !== "editor" || !hasTemplate);
+  livePreviewBox.classList.toggle("hidden", view.mode !== "preview");
+
+  const active = getActiveSheet();
+  const zoomEnabled = Boolean(active);
+  [zoomInBtn, zoomOutBtn, zoomFitBtn].forEach((btn) => { btn.disabled = !zoomEnabled; });
+  if (!active) {
+    zoomLabel.textContent = "–";
+    return;
+  }
+
+  if (view.fit) view.scale = computeFitScale(active.width, active.height);
+  const displayWidth = Math.floor(active.width * view.scale);
+  const displayHeight = Math.floor(active.height * view.scale);
+  active.sheet.style.width = `${displayWidth}px`;
+  active.sheet.style.height = `${displayHeight}px`;
+
+  if (active.sheet === canvasWrap) {
+    const nextScale = displayWidth / active.width;
+    if (nextScale !== state.templateScale) {
+      state.templateScale = nextScale;
+      renderTextBoxes();
+    }
+  }
+
+  livePreviewBox.classList.toggle("zoomed", !view.fit);
+  zoomLabel.textContent = `${Math.round(view.scale * 100)}%`;
+}
+
+let layoutRaf = 0;
+function scheduleLayout() {
+  if (layoutRaf) return;
+  layoutRaf = requestAnimationFrame(() => {
+    layoutRaf = 0;
+    layoutStage();
+  });
+}
+
+// Zoom keeping the point under the cursor (or the stage centre) fixed.
+function setZoom(nextScale, anchor) {
+  const active = getActiveSheet();
+  if (!active) return;
+
+  const prevScale = view.scale;
+  const sheetRect = active.sheet.getBoundingClientRect();
+  const stageRect = canvasStage.getBoundingClientRect();
+  const clientX = anchor?.clientX ?? stageRect.left + stageRect.width / 2;
+  const clientY = anchor?.clientY ?? stageRect.top + stageRect.height / 2;
+  const pointX = (clientX - sheetRect.left) / prevScale;
+  const pointY = (clientY - sheetRect.top) / prevScale;
+
+  view.fit = false;
+  view.scale = clampZoom(nextScale);
+  layoutStage();
+
+  const nextRect = active.sheet.getBoundingClientRect();
+  canvasStage.scrollLeft += nextRect.left + pointX * view.scale - clientX;
+  canvasStage.scrollTop += nextRect.top + pointY * view.scale - clientY;
+}
+
+function fitToScreen() {
+  view.fit = true;
+  layoutStage();
+  canvasStage.scrollTo(0, 0);
+}
+
+function setView(mode) {
+  if (mode === "preview" && !previewImage.naturalWidth) return;
+  const changed = view.mode !== mode;
+  view.mode = mode;
+  viewEditorBtn.classList.toggle("active", mode === "editor");
+  viewPreviewBtn.classList.toggle("active", mode === "preview");
+  viewEditorBtn.setAttribute("aria-selected", String(mode === "editor"));
+  viewPreviewBtn.setAttribute("aria-selected", String(mode === "preview"));
+  if (changed) {
+    fitToScreen();
+  } else {
+    layoutStage();
+  }
+}
+
+viewEditorBtn.addEventListener("click", () => setView("editor"));
+viewPreviewBtn.addEventListener("click", () => setView("preview"));
+zoomInBtn.addEventListener("click", () => setZoom(view.scale * ZOOM_STEP));
+zoomOutBtn.addEventListener("click", () => setZoom(view.scale / ZOOM_STEP));
+zoomFitBtn.addEventListener("click", fitToScreen);
+
+// Ctrl/Cmd + wheel zooms the canvas (batched to one layout per frame).
+let wheelFactor = 1;
+let wheelAnchor = null;
+let wheelRaf = 0;
+canvasStage.addEventListener("wheel", (event) => {
+  if (!(event.ctrlKey || event.metaKey) || !getActiveSheet()) return;
+  event.preventDefault();
+  wheelFactor *= Math.exp(-event.deltaY * 0.0015);
+  wheelAnchor = { clientX: event.clientX, clientY: event.clientY };
+  if (wheelRaf) return;
+  wheelRaf = requestAnimationFrame(() => {
+    wheelRaf = 0;
+    setZoom(view.scale * wheelFactor, wheelAnchor);
+    wheelFactor = 1;
+  });
+}, { passive: false });
+
+// Click the generated preview to toggle between fit and actual size.
+previewImage.addEventListener("click", (event) => {
+  if (view.fit) {
+    setZoom(1, event);
+  } else {
+    fitToScreen();
+  }
+});
+
+if ("ResizeObserver" in window) {
+  new ResizeObserver(scheduleLayout).observe(canvasStage);
+} else {
+  window.addEventListener("resize", scheduleLayout);
 }
 
 function createCsvFileFromText(csvText) {
@@ -301,7 +445,7 @@ async function processCsvInput(file, sourceLabel = "CSV") {
   clearDownloadLink(downloadSingleLink);
 
   csvMeta.innerHTML = `
-    Rows: <strong>${data.rows}</strong><br>
+    Rows: <strong>${data.rows}</strong> &middot;
     Columns: <strong>${data.fieldnames.join(", ")}</strong>
   `;
 
@@ -418,14 +562,13 @@ uploadTemplateBtn.addEventListener("click", async () => {
     clearDownloadLink(downloadSingleLink);
 
     templateImage.onload = () => {
-      updateTemplateMetrics();
-      renderTextBoxes();
+      state.templateNaturalWidth = templateImage.naturalWidth;
+      state.templateNaturalHeight = templateImage.naturalHeight;
+      view.mode = "";
+      setView("editor"); // fits the new template to the stage
+      if (state.textBoxes.length === 0) addTextBox();
     };
     templateImage.src = state.templateObjectUrl;
-    templateImage.style.display = "block";
-    if (templateImage.complete) {
-      templateImage.onload();
-    }
 
     uploadStatus.textContent = `Template ready: ${data.width}x${data.height}. Nothing stored on server.`;
     progress?.complete("Template ready");
@@ -486,6 +629,12 @@ if (usePastedCsvBtn) {
 // -----------------------------
 // Text box rendering and editing
 // -----------------------------
+// One DOM node per text box, kept in a Map. Edits update only the node that
+// changed instead of tearing down and rebuilding the whole overlay.
+const MIN_BOX_WIDTH = 80;
+const MIN_BOX_HEIGHT = 40;
+const boxElements = new Map();
+
 function getSelectedBox() {
   return state.textBoxes.find((box) => box.id === state.selectedBoxId);
 }
@@ -504,24 +653,19 @@ function syncControlPanelFromSelected() {
   updateActiveSwatch(box.color);
 }
 
-function applyStyleToElement(element, box) {
-  applyBoxFrame(element, box);
-  applyBoxVisuals(element, box);
-}
-
 function applyBoxFrame(element, box) {
   const scale = state.templateScale || 1;
-  element.style.left = `${box.x * scale}px`;
-  element.style.top = `${box.y * scale}px`;
+  // transform avoids a layout pass per drag frame (left/top would trigger one).
+  element.style.transform = `translate3d(${box.x * scale}px, ${box.y * scale}px, 0)`;
   element.style.width = `${box.width * scale}px`;
   element.style.height = `${box.height * scale}px`;
 }
 
 function applyBoxVisuals(element, box) {
-  const content = element.querySelector(".text-box-content");
-  content.textContent = box.content;
-  content.style.fontFamily = box.fontFamily;
+  const content = element.firstElementChild;
   const scale = state.templateScale || 1;
+  if (content.textContent !== box.content) content.textContent = box.content;
+  content.style.fontFamily = box.fontFamily;
   content.style.fontSize = `${box.fontSize * scale}px`;
   content.style.color = box.color;
   content.style.fontWeight = box.bold ? "700" : "400";
@@ -531,133 +675,129 @@ function applyBoxVisuals(element, box) {
   content.style.justifyContent = resolvedAlign === "left" ? "flex-start" : resolvedAlign === "right" ? "flex-end" : "center";
 }
 
-function renderTextBoxes() {
-  overlay.innerHTML = "";
+function applyStyleToElement(element, box) {
+  applyBoxFrame(element, box);
+  applyBoxVisuals(element, box);
+}
 
-  state.textBoxes.forEach((box) => {
-    const element = document.createElement("div");
-    element.className = `text-box ${state.selectedBoxId === box.id ? "active" : ""}`;
-    element.dataset.id = box.id;
+function createBoxElement(box) {
+  const element = document.createElement("div");
+  element.className = "text-box";
+  element.dataset.id = box.id;
 
-    const content = document.createElement("div");
-    content.className = "text-box-content";
+  const content = document.createElement("div");
+  content.className = "text-box-content";
 
-    const handle = document.createElement("div");
-    handle.className = "resize-handle";
+  const handle = document.createElement("div");
+  handle.className = "resize-handle";
 
-    element.appendChild(content);
-    element.appendChild(handle);
-    overlay.appendChild(element);
+  element.appendChild(content);
+  element.appendChild(handle);
+  return element;
+}
 
-    applyStyleToElement(element, box);
-
-    // Select box on click (not mousedown) to avoid interrupting drag.
-    element.addEventListener("click", (event) => {
-      event.stopPropagation();
-      if (state.selectedBoxId !== box.id) {
-        state.selectedBoxId = box.id;
-        renderTextBoxes();
-        syncControlPanelFromSelected();
-      }
-    });
-
-    // Drag behavior
-    element.addEventListener("mousedown", (event) => {
-      if (event.target.classList.contains("resize-handle")) return;
-      event.preventDefault();
-      if (state.selectedBoxId !== box.id) {
-        state.selectedBoxId = box.id;
-        syncControlPanelFromSelected();
-      }
-
-      const startX = event.clientX;
-      const startY = event.clientY;
-      const startLeft = box.x;
-      const startTop = box.y;
-      const scale = state.templateScale || 1;
-      let rafId = null;
-      let pendingPosition = null;
-
-      function onMove(moveEvent) {
-        const dx = moveEvent.clientX - startX;
-        const dy = moveEvent.clientY - startY;
-
-        pendingPosition = {
-          // Free move: no boundary clamp, can move naturally.
-          x: startLeft + dx / scale,
-          y: startTop + dy / scale,
-        };
-
-        if (rafId) return;
-        rafId = requestAnimationFrame(() => {
-          if (pendingPosition) {
-            box.x = pendingPosition.x;
-            box.y = pendingPosition.y;
-            applyBoxFrame(element, box);
-          }
-          rafId = null;
-        });
-      }
-
-      function onUp() {
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
-        if (rafId) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        }
-      }
-
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
-    });
-
-    // Resize behavior
-    handle.addEventListener("mousedown", (event) => {
-      event.stopPropagation();
-      event.preventDefault();
-      const startX = event.clientX;
-      const startY = event.clientY;
-      const startWidth = box.width;
-      const startHeight = box.height;
-      const scale = state.templateScale || 1;
-      let rafId = null;
-      let pendingSize = null;
-
-      function onMove(moveEvent) {
-        const dx = moveEvent.clientX - startX;
-        const dy = moveEvent.clientY - startY;
-
-        pendingSize = {
-          width: Math.max(80, startWidth + dx / scale),
-          height: Math.max(40, startHeight + dy / scale),
-        };
-
-        if (rafId) return;
-        rafId = requestAnimationFrame(() => {
-          if (pendingSize) {
-            box.width = pendingSize.width;
-            box.height = pendingSize.height;
-            applyBoxFrame(element, box);
-          }
-          rafId = null;
-        });
-      }
-
-      function onUp() {
-        window.removeEventListener("mousemove", onMove);
-        window.removeEventListener("mouseup", onUp);
-        if (rafId) {
-          cancelAnimationFrame(rafId);
-          rafId = null;
-        }
-      }
-
-      window.addEventListener("mousemove", onMove);
-      window.addEventListener("mouseup", onUp);
-    });
+function updateSelectionClasses() {
+  boxElements.forEach((element, id) => {
+    element.classList.toggle("active", id === state.selectedBoxId);
   });
 }
+
+// Reconcile overlay nodes with state.textBoxes (add / remove / restyle).
+function renderTextBoxes() {
+  const liveIds = new Set(state.textBoxes.map((box) => box.id));
+  boxElements.forEach((element, id) => {
+    if (!liveIds.has(id)) {
+      element.remove();
+      boxElements.delete(id);
+    }
+  });
+
+  state.textBoxes.forEach((box) => {
+    let element = boxElements.get(box.id);
+    if (!element) {
+      element = createBoxElement(box);
+      boxElements.set(box.id, element);
+      overlay.appendChild(element);
+    }
+    applyStyleToElement(element, box);
+  });
+
+  updateSelectionClasses();
+}
+
+function updateSelectedBoxVisuals() {
+  const box = getSelectedBox();
+  const element = box && boxElements.get(box.id);
+  if (element) applyBoxVisuals(element, box);
+}
+
+function selectBox(id) {
+  if (state.selectedBoxId === id) return;
+  state.selectedBoxId = id;
+  updateSelectionClasses();
+  if (id) syncControlPanelFromSelected();
+}
+
+// Drag + resize via pointer events, delegated on the overlay (one listener for
+// all boxes). Pointer capture keeps the gesture alive outside the box, and the
+// rAF batching applies at most one DOM write per frame.
+overlay.addEventListener("pointerdown", (event) => {
+  if (event.button !== 0) return;
+  const element = event.target.closest(".text-box");
+  if (!element) return;
+  const box = state.textBoxes.find((item) => item.id === element.dataset.id);
+  if (!box) return;
+
+  event.preventDefault();
+  selectBox(box.id);
+
+  const isResize = event.target.classList.contains("resize-handle");
+  const scale = state.templateScale || 1;
+  const startX = event.clientX;
+  const startY = event.clientY;
+  const start = { x: box.x, y: box.y, width: box.width, height: box.height };
+  let rafId = 0;
+  let lastEvent = null;
+
+  element.setPointerCapture(event.pointerId);
+  element.classList.add("dragging");
+
+  function applyFrame() {
+    rafId = 0;
+    if (!lastEvent) return;
+    const dx = (lastEvent.clientX - startX) / scale;
+    const dy = (lastEvent.clientY - startY) / scale;
+    if (isResize) {
+      box.width = Math.max(MIN_BOX_WIDTH, start.width + dx);
+      box.height = Math.max(MIN_BOX_HEIGHT, start.height + dy);
+    } else {
+      // Free move: no boundary clamp.
+      box.x = start.x + dx;
+      box.y = start.y + dy;
+    }
+    applyBoxFrame(element, box);
+  }
+
+  function onMove(moveEvent) {
+    lastEvent = moveEvent;
+    if (!rafId) rafId = requestAnimationFrame(applyFrame);
+  }
+
+  function onEnd() {
+    element.removeEventListener("pointermove", onMove);
+    element.removeEventListener("pointerup", onEnd);
+    element.removeEventListener("pointercancel", onEnd);
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      applyFrame();
+    }
+    element.classList.remove("dragging");
+  }
+
+  element.addEventListener("pointermove", onMove);
+  element.addEventListener("pointerup", onEnd);
+  element.addEventListener("pointercancel", onEnd);
+});
 
 async function addTextBox() {
   if (!state.templateNaturalWidth || !state.templateNaturalHeight) {
@@ -685,6 +825,7 @@ async function addTextBox() {
 
   state.textBoxes.push(data);
   state.selectedBoxId = data.id;
+  setView("editor");
   renderTextBoxes();
   syncControlPanelFromSelected();
 }
@@ -710,7 +851,9 @@ function bindInputToSelected(input, key, transform = (v) => v) {
     if (!box) return;
 
     box[key] = transform(input.type === "checkbox" ? input.checked : input.value);
-    renderTextBoxes();
+    // Show the edit where it happens: jump back to the editor if on Preview.
+    if (view.mode !== "editor") setView("editor");
+    updateSelectedBoxVisuals();
   });
 }
 
@@ -793,8 +936,16 @@ function getQrPayload() {
   };
 }
 
+let fileNamePreviewSeq = 0;
+let fileNamePreviewTimer = 0;
+function scheduleFileNamePreview() {
+  window.clearTimeout(fileNamePreviewTimer);
+  fileNamePreviewTimer = window.setTimeout(refreshFileNamePreview, 350);
+}
+
 async function refreshFileNamePreview() {
   if (!fileNamePreview) return;
+  const seq = ++fileNamePreviewSeq;
   if (!state.csvFile) {
     fileNamePreview.textContent = "Preview filename: Upload CSV to preview.";
     return;
@@ -808,8 +959,10 @@ async function refreshFileNamePreview() {
     formData.append("row_index", String(rowIndex));
     formData.append("output_format", outputFormat.value);
     const data = await postForm("/preview-filename", formData);
+    if (seq !== fileNamePreviewSeq) return;
     fileNamePreview.textContent = `Preview filename: ${data.preview_file_name}`;
   } catch (error) {
+    if (seq !== fileNamePreviewSeq) return;
     fileNamePreview.textContent = `Preview filename: ${error.message}`;
   }
 }
@@ -839,12 +992,18 @@ previewBtn.addEventListener("click", async () => {
 
     const data = await postForm("/preview", formData);
 
-    previewImage.src = data.preview_data_url;
-    livePreviewBox.classList.remove("hidden");
+    await new Promise((resolve, reject) => {
+      previewImage.onload = resolve;
+      previewImage.onerror = () => reject(new Error("Could not display preview image."));
+      previewImage.src = data.preview_data_url;
+    });
+    viewPreviewBtn.disabled = false;
+    viewPreviewBtn.title = "Show generated preview";
+    view.mode = "";
+    setView("preview");
     actionStatus.textContent = `Preview generated for ${data.sample_row.Name || "first row"}.`;
     progress?.complete("Preview ready");
   } catch (error) {
-    livePreviewBox.classList.add("hidden");
     actionStatus.textContent = `Preview failed: ${error.message}`;
     progress?.fail("Preview failed");
   }
@@ -917,9 +1076,9 @@ generateSingleBtn.addEventListener("click", async () => {
   }
 });
 
-fileNameTemplate.addEventListener("input", refreshFileNamePreview);
-singleRowNumber.addEventListener("input", refreshFileNamePreview);
-outputFormat.addEventListener("change", refreshFileNamePreview);
+fileNameTemplate.addEventListener("input", scheduleFileNamePreview);
+singleRowNumber.addEventListener("input", scheduleFileNamePreview);
+outputFormat.addEventListener("change", scheduleFileNamePreview);
 
 testSmtpBtn.addEventListener("click", async () => {
   const progress = createProgressController("testSmtpBtn", {
@@ -1050,20 +1209,11 @@ sendEmailBtn.addEventListener("click", async () => {
 // -----------------------------
 // Initialize UI
 // -----------------------------
-window.addEventListener("resize", () => {
-  if (!templateImage.src) return;
-  updateTemplateMetrics();
-  renderTextBoxes();
+canvasStage.addEventListener("click", (event) => {
+  if (event.target.closest(".text-box")) return;
+  if (view.mode === "editor") selectBox(null);
 });
 
-canvasWrap.addEventListener("click", (event) => {
-  if (event.target === overlay || event.target === canvasWrap || event.target === templateImage) {
-    state.selectedBoxId = null;
-    renderTextBoxes();
-  }
-});
-
-// Add first box to reduce setup friction.
-addTextBox();
+layoutStage();
 initBasicColorPalette();
 refreshFileNamePreview();

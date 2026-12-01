@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>CertFlow Studio</title>
-  <link rel="stylesheet" href="{{ url_for('static', filename='css/studio.css') }}?v=20260510a" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/studio.css') }}?v=20261201a" />
 </head>
 <body data-theme="dark">
   <header class="topbar fade-up">
@@ -244,18 +244,36 @@ Best regards</textarea>
 
     <section class="panel workspace slide-in-right">
       <div class="workspace-header">
-        <h2>Certificate Canvas</h2>
-        <p class="hint">Drag text boxes freely, resize from bottom-right corner, and use placeholders like {Name}, {Course}, {Date}, {CertificateID}</p>
+        <div class="workspace-title">
+          <h2>Certificate Canvas</h2>
+          <p class="hint">Drag text boxes freely, resize from bottom-right corner, and use placeholders like {Name}, {Course}, {Date}, {CertificateID}</p>
+        </div>
+        <div class="view-toolbar">
+          <div class="view-tabs" role="tablist" aria-label="Canvas view">
+            <button id="viewEditorBtn" class="view-tab active" type="button" role="tab" data-view="editor">Editor</button>
+            <button id="viewPreviewBtn" class="view-tab" type="button" role="tab" data-view="preview" disabled title="Click Preview in the Output panel first">Preview</button>
+          </div>
+          <div class="zoom-controls" aria-label="Zoom">
+            <button id="zoomOutBtn" class="zoom-btn" type="button" title="Zoom out (Ctrl + scroll)">&minus;</button>
+            <button id="zoomFitBtn" class="zoom-btn zoom-fit" type="button" title="Fit to screen">Fit</button>
+            <span id="zoomLabel" class="zoom-label">100%</span>
+            <button id="zoomInBtn" class="zoom-btn" type="button" title="Zoom in (Ctrl + scroll)">+</button>
+          </div>
+        </div>
       </div>
 
-      <div id="canvasWrap" class="canvas-wrap">
-        <img id="templateImage" alt="Certificate Template" />
-        <div id="overlay"></div>
-      </div>
-
-      <div id="livePreviewBox" class="live-preview hidden">
-        <h3>Generated Preview</h3>
-        <img id="previewImage" alt="Generated Preview" />
+      <div id="canvasStage" class="canvas-stage">
+        <div id="canvasEmpty" class="canvas-empty">
+          <strong>No template yet</strong>
+          <span>Upload a PNG/JPG certificate template from the Setup panel to start designing.</span>
+        </div>
+        <div id="canvasWrap" class="canvas-wrap sheet hidden">
+          <img id="templateImage" alt="Certificate Template" draggable="false" />
+          <div id="overlay"></div>
+        </div>
+        <div id="livePreviewBox" class="preview-sheet sheet hidden">
+          <img id="previewImage" alt="Generated Preview" draggable="false" />
+        </div>
       </div>
 
       <div id="csvMeta" class="csv-meta"></div>
@@ -351,6 +369,6 @@ Password: Google App Password</pre>
     </div>
   </div>
 
-  <script src="{{ url_for('static', filename='js/app.js') }}?v=20260510a"></script>
+  <script src="{{ url_for('static', filename='js/app.js') }}?v=20261201a"></script>
 </body>
 </html>

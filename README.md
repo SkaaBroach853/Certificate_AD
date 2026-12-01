@@ -2,6 +2,10 @@
 
 A complete Flask full-stack app for bulk digital certificate generation and email distribution.
 
+## Live Link :
+
+# https://certificate-generator-ad.vercel.app/
+
 ## Features
 
 - Premium modern UI (black/white/light-blue theme with animations)
@@ -117,3 +121,5 @@ For Gmail SMTP, use an **App Password** (not your normal account password):
 - Generated files are stored under `output/`.
 - QR generation requires `qrcode` (already in `requirements.txt`).
 - For production, add authentication and stronger file/path validation.
+
+- code KWWNHF

@@ -13,7 +13,7 @@ from email.message import EmailMessage
 from pathlib import Path
 import PIL
 
-from flask import Flask, jsonify, render_template, request, send_file, send_from_directory
+from flask import Flask, jsonify, render_template, request, send_file, send_from_directory, session
 from PIL import Image, ImageColor, ImageDraw, ImageFont
 
 try:
@@ -57,6 +57,8 @@ def load_env_file(env_path: Path):
 
 load_env_file(BASE_DIR / ".env")
 app.secret_key = os.environ.get("SECRET_KEY", "dev-ad-secret-change-me")
+ADMIN_USERNAME = os.environ.get("ADMIN_USERNAME", "adadmin")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "ad@2026")
 
 
 # -----------------------------
@@ -65,6 +67,11 @@ app.secret_key = os.environ.get("SECRET_KEY", "dev-ad-secret-change-me")
 def safe_filename(name: str) -> str:
     """Keep filenames filesystem-safe while preserving readability."""
     return re.sub(r"[^a-zA-Z0-9_.-]", "_", name)
+
+
+def is_admin_authenticated() -> bool:
+    """Check whether current session is authenticated for admin actions."""
+    return bool(session.get("is_admin", False))
 
 
 def generate_certificate_id(index: int) -> str:
@@ -641,6 +648,38 @@ def showcase():
 def generator():
     """Render the main certificate generator studio."""
     return render_template("studio.html")
+
+
+@app.route("/admin")
+def admin():
+    """Render frontend admin page for local content configuration."""
+    return render_template("admin.html")
+
+
+@app.route("/admin/check", methods=["GET"])
+def admin_check():
+    """Return current admin authentication state."""
+    return jsonify({"authenticated": is_admin_authenticated()})
+
+
+@app.route("/admin/login", methods=["POST"])
+def admin_login():
+    """Authenticate admin using credentials configured from environment."""
+    payload = request.get_json(force=True)
+    username = (payload.get("username", "") or "").strip()
+    password = (payload.get("password", "") or "").strip()
+    if username == ADMIN_USERNAME and password == ADMIN_PASSWORD:
+        session["is_admin"] = True
+        return jsonify({"authenticated": True, "message": "Login successful."})
+    session["is_admin"] = False
+    return jsonify({"error": "Invalid credentials."}), 401
+
+
+@app.route("/admin/logout", methods=["POST"])
+def admin_logout():
+    """Clear admin authentication session."""
+    session.pop("is_admin", None)
+    return jsonify({"authenticated": False, "message": "Logged out."})
 
 
 @app.route("/upload-template", methods=["POST"])

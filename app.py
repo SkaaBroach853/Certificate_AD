@@ -11,6 +11,7 @@ import zipfile
 from datetime import datetime
 from email.message import EmailMessage
 from pathlib import Path
+import functools
 import PIL
 
 from flask import Flask, jsonify, render_template, request, send_file, send_from_directory, session
@@ -162,11 +163,14 @@ def parse_csv_bytes(csv_bytes: bytes):
     return rows, normalized_fieldnames
 
 
+@functools.lru_cache(maxsize=128)
 def resolve_font(font_name: str, font_size: int, bold: bool = False, italic: bool = False):
     """Load a matching TrueType font from common system paths with fallback.
 
-    Note: Pillow's `ImageFont.load_default()` ignores size and will produce tiny text
-    on Linux deployments (e.g. Vercel). Prefer real TTF fonts whenever possible.
+    Note: Pillow's bitmap `ImageFont.load_default()` ignores size and produces tiny
+    text. Linux hosts such as Vercel have no system fonts and Pillow wheels ship
+    none, so metric-compatible Liberation fonts are bundled in static/fonts.
+    Results are cached: bulk runs reuse the same few fonts for every row.
     """
 
     requested = (font_name or "Arial").strip()
@@ -183,21 +187,25 @@ def resolve_font(font_name: str, font_size: int, bold: bool = False, italic: boo
             "calibri.ttf",
             "Calibri.ttf",
             "Carlito-Regular.ttf",
+            "LiberationSans-Regular.ttf",
             "DejaVuSans.ttf",
         ],
         "Verdana": [
             "verdana.ttf",
             "Verdana.ttf",
+            "LiberationSans-Regular.ttf",
             "DejaVuSans.ttf",
         ],
         "Trebuchet MS": [
             "trebuc.ttf",
             "Trebuchet MS.ttf",
+            "LiberationSans-Regular.ttf",
             "DejaVuSans.ttf",
         ],
         "Georgia": [
             "georgia.ttf",
             "Georgia.ttf",
+            "LiberationSerif-Regular.ttf",
             "DejaVuSerif.ttf",
         ],
         "Times New Roman": [
@@ -228,14 +236,14 @@ def resolve_font(font_name: str, font_size: int, bold: bool = False, italic: boo
                 styled_candidates.append("DejaVuSerif-Bold.ttf")
             elif italic:
                 styled_candidates.append("DejaVuSerif-Italic.ttf")
-        if name.lower().startswith("liberationsans"):
+        if name.lower().startswith("liberationsans-"):
             if bold and italic:
                 styled_candidates.append("LiberationSans-BoldItalic.ttf")
             elif bold:
                 styled_candidates.append("LiberationSans-Bold.ttf")
             elif italic:
                 styled_candidates.append("LiberationSans-Italic.ttf")
-        if name.lower().startswith("liberationserif"):
+        if name.lower().startswith("liberationserif-"):
             if bold and italic:
                 styled_candidates.append("LiberationSerif-BoldItalic.ttf")
             elif bold:
@@ -293,7 +301,12 @@ def resolve_font(font_name: str, font_size: int, bold: bool = False, italic: boo
         except OSError:
             continue
 
-    return ImageFont.load_default()
+    # Pillow >= 10.1 can scale its built-in font when FreeType is available;
+    # the old bitmap default ignores the size and renders ~11px text.
+    try:
+        return ImageFont.load_default(size=font_size)
+    except TypeError:
+        return ImageFont.load_default()
 
 
 def replace_placeholders(text: str, values: dict) -> str:
